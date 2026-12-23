@@ -850,6 +850,12 @@ def visualize_object_predictions(
                     thickness=text_th,
                 )
 
+        # add the keypoints that were found
+        if object_prediction.keypoints is not None:
+            for index, (x, y) in enumerate(object_prediction.keypoints.points):
+                if object_prediction.keypoints.is_visible(index):
+                    cv2.circle(image, (int(x), int(y)), rect_th, color or (0, 0, 0), -1, cv2.LINE_AA)
+
     # export if output_dir is present
     if output_dir is not None:
         # export image with predictions

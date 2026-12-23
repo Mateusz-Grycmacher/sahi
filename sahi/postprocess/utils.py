@@ -7,7 +7,7 @@ import numpy as np
 from shapely.geometry import MultiPolygon, Polygon
 from shapely.geometry.collection import GeometryCollection
 
-from sahi.annotation import BoundingBox, Category, Mask
+from sahi.annotation import BoundingBox, Category, Keypoints, Mask
 from sahi.prediction import ObjectPrediction
 from sahi.utils.import_utils import is_available
 from sahi.utils.shapely import ShapelyAnnotation, get_shapely_multipolygon
@@ -454,6 +454,29 @@ def get_merged_category(pred1: ObjectPrediction, pred2: ObjectPrediction) -> Cat
         return pred2.category
 
 
+def get_merged_keypoints(pred1: ObjectPrediction, pred2: ObjectPrediction) -> Keypoints | None:
+    """Return the keypoints of the more completely seen object.
+
+    One whole set is kept, since taking each keypoint from either prediction
+    could join the limbs of two people. An object cut by a slice border has low
+    scores for the missing keypoints, so the higher mean keypoint score wins.
+    Without keypoint scores the prediction score decides.
+
+    Args:
+        pred1: First object prediction.
+        pred2: Second object prediction.
+
+    Returns:
+        The kept keypoints, or None if neither prediction has any.
+    """
+    if pred1.keypoints is None or pred2.keypoints is None:
+        return pred1.keypoints or pred2.keypoints
+    score1, score2 = pred1.keypoints.mean_score, pred2.keypoints.mean_score
+    if score1 is None or score2 is None:
+        score1, score2 = pred1.score.value, pred2.score.value
+    return pred1.keypoints if score1 >= score2 else pred2.keypoints
+
+
 def merge_object_prediction_pair(
     pred1: ObjectPrediction,
     pred2: ObjectPrediction,
@@ -461,7 +484,8 @@ def merge_object_prediction_pair(
     """Merge two overlapping predictions into a single prediction.
 
     Combines bounding boxes (union), masks (geometric union), scores
-    (maximum), and categories (from the higher-scored prediction).
+    (maximum), and categories (from the higher-scored prediction). Keypoints
+    are taken whole from one prediction, see ``get_merged_keypoints``.
 
     Args:
         pred1: First object prediction.
@@ -474,6 +498,7 @@ def merge_object_prediction_pair(
     merged_bbox: BoundingBox = get_merged_bbox(pred1, pred2)
     merged_score: float = get_merged_score(pred1, pred2)
     merged_category: Category = get_merged_category(pred1, pred2)
+    merged_keypoints = get_merged_keypoints(pred1, pred2)
     if pred1.mask and pred2.mask:
         merged_mask: Mask = get_merged_mask(pred1, pred2)
         segmentation = merged_mask.segmentation
@@ -489,4 +514,5 @@ def merge_object_prediction_pair(
         segmentation=segmentation,
         shift_amount=shift_amount,
         full_shape=full_shape,
+        keypoints=merged_keypoints.to_list() if merged_keypoints else None,
     )

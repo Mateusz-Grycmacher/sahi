@@ -1,6 +1,7 @@
 """Prediction classes for object detection results."""
 
 import copy
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -72,6 +73,7 @@ class ObjectPrediction(ObjectAnnotation):
         score: float = 0.0,
         shift_amount: list[int] | list[int | float] | None = None,
         full_shape: list[int] | list[int | float] | None = None,
+        keypoints: Sequence[Sequence[float]] | np.ndarray | None = None,
     ) -> None:
         """Initialize ObjectPrediction from bbox, score, category_id, category_name, segmentation.
 
@@ -96,6 +98,8 @@ class ObjectPrediction(ObjectAnnotation):
             full_shape: list
                 Size of the full image after shifting, should be in
                 the form of [height, width]
+            keypoints: List[List]
+                [[x, y], ...] or [[x, y, score], ...]
         """
         self.score = PredictionScore(score)
         super().__init__(
@@ -105,13 +109,15 @@ class ObjectPrediction(ObjectAnnotation):
             category_name=category_name,
             shift_amount=shift_amount,
             full_shape=full_shape,
+            keypoints=keypoints,
         )
 
     def get_shifted_object_prediction(self) -> "ObjectPrediction":
         """Get shifted version of ObjectPrediction.
 
-        Shifts bbox and mask coords. Used for mapping sliced predictions over full image.
+        Shifts bbox, mask and keypoint coords. Used for mapping sliced predictions over full image.
         """
+        keypoints = self.keypoints.get_shifted_keypoints().to_list() if self.keypoints else None
         if self.mask:
             shifted_mask = self.mask.get_shifted_mask()
             return ObjectPrediction(
@@ -122,6 +128,7 @@ class ObjectPrediction(ObjectAnnotation):
                 category_name=self.category.name,
                 shift_amount=[0, 0],
                 full_shape=shifted_mask.full_shape,
+                keypoints=keypoints,
             )
         else:
             return ObjectPrediction(
@@ -132,6 +139,7 @@ class ObjectPrediction(ObjectAnnotation):
                 category_name=self.category.name,
                 shift_amount=[0, 0],
                 full_shape=None,
+                keypoints=keypoints,
             )
 
     def to_coco_prediction(self, image_id: int | None = None) -> CocoPrediction:
@@ -153,6 +161,8 @@ class ObjectPrediction(ObjectAnnotation):
                 score=self.score.value,
                 image_id=image_id,
             )
+        if self.keypoints:
+            coco_prediction.keypoints = self.keypoints.to_coco_keypoints()
         return coco_prediction
 
     def to_fiftyone_detection(self, image_height: int, image_width: int) -> object:

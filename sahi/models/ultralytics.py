@@ -50,7 +50,7 @@ class UltralyticsDetectionModel(DetectionModel):
             fuse: If True, fuse Conv2d and BatchNorm2d layers for faster
                 inference. Default: False.
             task: Ultralytics task type (e.g. ``"detect"``, ``"segment"``,
-                ``"obb"``). When None, the task is inferred from the model.
+                ``"obb"``, ``"pose"``). When None, the task is inferred from the model.
                 Default: None.
             half: If True, run PyTorch weights in FP16 on CUDA, with channels last
                 memory layout. Faster than FP32 on most NVIDIA GPUs, mostly on large
@@ -158,6 +158,8 @@ class UltralyticsDetectionModel(DetectionModel):
                 )
                 for result in prediction_result
             ]
+        elif self.has_keypoints:
+            return [(result.boxes.data, result.keypoints.data) for result in prediction_result]
         else:
             return [result.boxes.data for result in prediction_result]
 
@@ -385,6 +387,20 @@ class UltralyticsDetectionModel(DetectionModel):
             return "obb" in self.model_path.lower()
         return False
 
+    @property
+    def has_keypoints(self) -> bool:
+        """Returns if model output contains keypoints."""
+        assert self.model is not None
+        if hasattr(self.model, "overrides") and "task" in self.model.overrides:
+            return self.model.overrides["task"] == "pose"
+        # For ONNX models, task might be stored differently
+        elif hasattr(self.model, "task"):
+            return self.model.task == "pose"
+        # For ONNX models without task info, check model path
+        elif self.model_path and isinstance(self.model_path, str):
+            return "pose" in self.model_path.lower()
+        return False
+
     def _create_object_prediction_list_from_original_predictions(
         self,
         shift_amount_list: list[list[int | float]] | None = [[0, 0]],
@@ -418,18 +434,20 @@ class UltralyticsDetectionModel(DetectionModel):
         # handle all predictions
         has_mask = self.has_mask
         is_obb = self.is_obb
+        has_keypoints = self.has_keypoints
         category_mapping = self.category_mapping
         assert category_mapping is not None
         object_prediction_list_per_image: list[list[ObjectPrediction]] = []
 
         for image_ind, image_predictions in enumerate(original_predictions):
-            box_tensor = image_predictions[0] if (has_mask or is_obb) else image_predictions.data
+            box_tensor = image_predictions[0] if (has_mask or is_obb or has_keypoints) else image_predictions.data
             if hasattr(box_tensor, "shape") and not box_tensor.shape[0]:
                 object_prediction_list_per_image.append([])
                 continue
 
             boxes = box_tensor.cpu().detach().numpy()
             masks_or_points = image_predictions[1].cpu().detach().numpy() if (has_mask or is_obb) else None
+            keypoints = image_predictions[1].cpu().detach().numpy() if has_keypoints else None
             shift_amount = [int(x) for x in shift_amount_list_typed[image_ind]]
             full_shape = None if full_shape_list_typed is None else [int(x) for x in full_shape_list_typed[image_ind]]
             max_h, max_w = full_shape if full_shape is not None else (None, None)
@@ -491,6 +509,7 @@ class UltralyticsDetectionModel(DetectionModel):
                     category_name=category_name,
                     shift_amount=shift_amount,
                     full_shape=list(image_shape[:2]) if full_shape is None else full_shape,  # (height, width)
+                    keypoints=keypoints[pred_ind] if keypoints is not None else None,
                 )
                 object_prediction_list.append(object_prediction)
 

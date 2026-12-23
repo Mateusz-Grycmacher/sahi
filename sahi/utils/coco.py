@@ -475,6 +475,7 @@ class CocoPrediction(CocoAnnotation):
                 0 or 1.
         """
         self.score = score
+        self.keypoints: list[float] | None = None  # flat [x1, y1, score1, ...], only set for pose predictions
         super().__init__(
             segmentation=segmentation,
             bbox=bbox,
@@ -487,7 +488,7 @@ class CocoPrediction(CocoAnnotation):
     @property
     def json(self) -> dict:
         """Get prediction as COCO formatted dictionary."""
-        return {
+        prediction = {
             "image_id": self.image_id,
             "bbox": self.bbox,
             "score": self.score,
@@ -497,6 +498,9 @@ class CocoPrediction(CocoAnnotation):
             "iscrowd": self.iscrowd,
             "area": self.area,
         }
+        if self.keypoints is not None:
+            prediction["keypoints"] = self.keypoints
+        return prediction
 
     def __repr__(self) -> str:
         """Return string representation of the prediction."""

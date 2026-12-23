@@ -347,6 +347,82 @@ class Mask:
         )
 
 
+class Keypoints:
+    """Keypoints of a single object, such as the joints of a person.
+
+    Attributes:
+        points: ``[x, y]`` of every keypoint, in a fixed order.
+        scores: Confidence of every keypoint, or None if the model gives none.
+    """
+
+    def __init__(
+        self,
+        keypoints: Sequence[Sequence[float]] | np.ndarray,
+        shift_amount: Sequence[int | float] | None = None,
+    ) -> None:
+        """Initialize Keypoints.
+
+        Args:
+            keypoints: ``[[x, y], ...]`` or ``[[x, y, score], ...]``.
+            shift_amount: ``[shift_x, shift_y]`` that maps the keypoints from the slice to the full image.
+        """
+        array = np.asarray(keypoints, dtype=float)
+        if array.ndim != 2 or array.shape[1] not in (2, 3):
+            raise ValueError(f"keypoints must have shape (N, 2) or (N, 3), got {array.shape}")
+        self.points: list[list[float]] = array[:, :2].tolist()
+        self.scores: list[float] | None = array[:, 2].tolist() if array.shape[1] == 3 else None
+        self.shift_x, self.shift_y = shift_amount if shift_amount is not None else (0, 0)
+
+    def __len__(self) -> int:
+        """Return the number of keypoints."""
+        return len(self.points)
+
+    @property
+    def shift_amount(self) -> list[int | float]:
+        """Returns the shift amount of the keypoints as [shift_x, shift_y]."""
+        return [self.shift_x, self.shift_y]
+
+    @property
+    def mean_score(self) -> float | None:
+        """Mean confidence over all keypoints, or None if there are no scores."""
+        return float(np.mean(self.scores)) if self.scores else None
+
+    def is_visible(self, index: int, threshold: float = 0.25) -> bool:
+        """Check if a keypoint was found: by its score, or without scores by not being the (0, 0) placeholder."""
+        if self.scores is not None:
+            return self.scores[index] >= threshold
+        return self.points[index] != [0, 0]
+
+    def to_list(self) -> list[list[float]]:
+        """Return ``[[x, y], ...]``, or ``[[x, y, score], ...]`` if there are scores."""
+        if self.scores is None:
+            return [list(point) for point in self.points]
+        return [[*point, score] for point, score in zip(self.points, self.scores)]
+
+    def to_coco_keypoints(self) -> list[float]:
+        """Return the flat COCO result format ``[x1, y1, s1, ...]``; the score is 1 or 0 if the model gives none."""
+        flat: list[float] = []
+        for index, point in enumerate(self.points):
+            score = self.scores[index] if self.scores is not None else float(self.is_visible(index))
+            flat.extend([*point, score])
+        return flat
+
+    def get_shifted_keypoints(self) -> "Keypoints":
+        """Return the keypoints in full image coordinates."""
+        shifted = [
+            # A missing keypoint without a score is marked by (0, 0), so it has to stay there
+            [x, y] if self.scores is None and [x, y] == [0, 0] else [x + self.shift_x, y + self.shift_y]
+            for x, y in self.points
+        ]
+        if self.scores is not None:
+            shifted = [[*point, score] for point, score in zip(shifted, self.scores)]
+        return Keypoints(shifted)
+
+    def __repr__(self) -> str:
+        """Return string representation of keypoints."""
+        return f"Keypoints: <{len(self)} points, mean_score: {self.mean_score}, shift_amount: {self.shift_amount}>"
+
+
 class ObjectAnnotation:
     """All about an annotation such as Mask, Category, BoundingBox."""
 
@@ -358,6 +434,7 @@ class ObjectAnnotation:
         category_name: str | None = None,
         shift_amount: list[int] | list[int | float] | None = None,
         full_shape: list[int] | list[int | float] | None = None,
+        keypoints: Sequence[Sequence[float]] | np.ndarray | None = None,
     ) -> None:
         """Initialize ObjectAnnotation.
 
@@ -380,6 +457,8 @@ class ObjectAnnotation:
             full_shape: List
                 Size of the full image after shifting, should be in
                 the form of [height, width].
+            keypoints: List[List]
+                [[x, y], ...] or [[x, y, score], ...]
         """
         if not isinstance(category_id, int):
             raise ValueError("category_id must be an integer")
@@ -388,6 +467,10 @@ class ObjectAnnotation:
 
         if shift_amount is None:
             shift_amount = [0, 0]
+
+        self.keypoints: Keypoints | None = None
+        if keypoints is not None:
+            self.keypoints = Keypoints(keypoints, shift_amount)
 
         self.mask: Mask | None = None
         if segmentation is not None:
@@ -731,6 +814,7 @@ class ObjectAnnotation:
 
     def get_shifted_object_annotation(self) -> "ObjectAnnotation":
         """Return shifted object annotation."""
+        keypoints = self.keypoints.get_shifted_keypoints().to_list() if self.keypoints else None
         if self.mask:
             shifted_mask = self.mask.get_shifted_mask()
             return ObjectAnnotation(
@@ -740,6 +824,7 @@ class ObjectAnnotation:
                 category_name=self.category.name,
                 shift_amount=[0, 0],
                 full_shape=shifted_mask.full_shape,
+                keypoints=keypoints,
             )
         else:
             return ObjectAnnotation(
@@ -749,6 +834,7 @@ class ObjectAnnotation:
                 category_name=self.category.name,
                 shift_amount=[0, 0],
                 full_shape=None,
+                keypoints=keypoints,
             )
 
     def __repr__(self) -> str:
